@@ -2,6 +2,19 @@ from scipy.integrate import solve_ivp
 import numpy as np
 import cvxpy as cvx #solver for convex optmimization problems
 import copy
+from math import *
+from MCRM_pack import sampling_under_constraint as spl
+
+def init_generate_model_params(top_species, resources, C_mean, C_std_dev, rho, Q_mean, Q_std_dev, Q_rho, u_mean, u_std_dev, k_mean, k_std_dev):
+    zero_mean_c = C_std_dev * np.random.normal(0, 1, (top_species, resources)) / np.sqrt(resources)
+    C = C_mean/resources + zero_mean_c
+    u = np.random.normal(u_mean, u_std_dev,top_species)
+    E = generate_E(C_mean, C_std_dev, top_species, resources, rho, zero_mean_c)
+    q = np.random.normal(Q_mean,Q_std_dev, (resources, resources))
+    q_a = np.random.normal(Q_mean,Q_std_dev,( resources, resources))
+    Q = np.eye(resources)+Q_rho*(np.tril(q) + np.tril(q, -1).T)+ np.sqrt(1 - Q_rho) * (np.tril(q_a) -  np.tril(q_a, -1).T)  #symmetric  + antisymmetric part of Q
+    k = np.random.normal(k_mean, k_std_dev,resources)
+    return C, u, E, k, Q
 
 def decompose_matrix(Q):
     # Ensure A is a numpy array
@@ -290,3 +303,42 @@ def predict_CRM_with_LV(Cs,Es,Qs,oldNs,oldRs,ms,K,E_I, C_I, m_I, delta_m, num_it
     invader_N_prediction=perturbation_prediction[num_native+len(Qs):]
 
     return np.concatenate((native_N_prediction,invader_N_prediction)), native_R_prediction
+
+def survivors_parameters(N_Sbool, R_Sbool, params_N, params_R, params_N_and_R):
+    if not isinstance(params_N, tuple) or not isinstance(params_R, tuple) or not isinstance(params_N_and_R, tuple):
+        raise TypeError("params have to be tuple")
+    new_params_N = tuple(x[N_Sbool] for x in params_N)
+    new_params_R = tuple(x[R_Sbool] for x in params_R)
+    new_params_N_and_R = tuple(x[N_Sbool][:, R_Sbool] for x in params_N_and_R)
+    return new_params_N, new_params_R, new_params_N_and_R
+
+# à généraliser pour E_I diff de C_I
+def sample_pos_fitness_invader(num_invaders, num_resources, C_mean, C_std_dev, m_mean, m_std_dev, oldRs):
+    continue_sampling = True
+    mask = oldRs > 0
+    R_act = oldRs[mask]
+    print("Search an invader")
+    while continue_sampling:
+        #C_I, m_I, E_I, _, _ = generate_model_params(num_invaders, num_resources, C_mean, C_std_dev, rho, Q_mean, Q_std_dev, Q_rho, m_mean, m_std_dev,K_mean, K_std_dev) # order check
+        C_I = np.random.normal(C_mean / num_resources, C_std_dev / sqrt(num_resources), size=num_resources)
+        m_I = np.random.normal(m_mean, m_std_dev,num_invaders)
+        w = (C_std_dev / sqrt(num_resources)) * R_act
+        c = m_I - sum((C_mean / num_resources) * R_act)
+        Z = spl.algorithm_2_for_biggest(w, c)
+        C_I[mask] = (C_std_dev / sqrt(num_resources) * Z) + (C_mean / num_resources)
+        if C_I @ oldRs - m_I > 0:
+            continue_sampling = False
+    print("Invader found")
+    C_I = C_I.reshape(num_invaders, -1)
+    return C_I, m_I, C_I
+
+def naive_sample_invader(num_invaders, num_resources, C_mean, C_std_dev, m_mean, m_std_dev, oldRs):
+    mask = oldRs > 0
+    R_act = oldRs[mask]
+    C_I = np.random.normal(C_mean / num_resources, C_std_dev / sqrt(num_resources), size=num_resources)
+    C_I = C_I.reshape(num_invaders, num_resources)
+    m_I = np.random.normal(m_mean, m_std_dev,num_invaders)
+    return C_I, m_I, C_I
+
+
+
